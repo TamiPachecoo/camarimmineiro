@@ -816,7 +816,7 @@ async function carregarClientes() {
   listaEl.innerHTML = '<p class="subtitulo">Carregando...</p>';
   const { data, error } = await supabaseClient
     .from('clientes').select('*')
-    .order('data_casamento', { ascending: true, nullsFirst: false });
+    .order('nome_noiva', { ascending: true });
   if (error) { listaEl.innerHTML = `<p class="erro">Erro ao carregar clientes: ${error.message}</p>`; return; }
   clientesCache = data;
   renderizarLista();
