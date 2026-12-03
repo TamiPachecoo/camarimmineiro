@@ -816,6 +816,56 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
 
   <hr class="secao-divisoria">
 
+  <h2 class="secao-financeiro-titulo">📥 A receber</h2>
+  <p class="subtitulo" style="margin-top:-0.3rem">Tudo que ainda não foi marcado como recebido — sinal ou saldo — em qualquer compromisso, passado ou futuro.</p>
+
+  <div class="cartoes-resumo" style="margin-bottom:1.2rem">
+    <div class="cartao-resumo pendente">
+      <div class="rotulo">Total a receber</div>
+      <div class="valor" id="pendencias-total">R$ 0.00</div>
+    </div>
+    <div class="cartao-resumo">
+      <div class="rotulo">Pendências em aberto</div>
+      <div class="valor" id="pendencias-qtd">0</div>
+    </div>
+  </div>
+
+  <div class="filtros" style="margin-bottom:1.2rem">
+    <button class="filtro ativo" id="botao-pendencias-compromisso" data-visao="compromisso">Por compromisso</button>
+    <button class="filtro" id="botao-pendencias-cliente" data-visao="cliente">Por cliente</button>
+  </div>
+
+  <div id="pendencias-vista-compromisso">
+    <div style="overflow-x:auto">
+      <table class="tabela-pagamentos">
+        <thead>
+          <tr><th>Data</th><th>Cliente</th><th>Compromisso</th><th>Pendência</th><th style="text-align:right">Valor</th></tr>
+        </thead>
+        <tbody id="corpo-pendencias-compromisso"><tr><td colspan="5" style="padding:1.5rem; text-align:center; color:var(--ink2)">Carregando...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="pendencias-vista-cliente" class="oculto" style="display:flex; flex-direction:column; gap:0.7rem;"></div>
+
+  <hr class="secao-divisoria">
+
+  <h2 class="secao-financeiro-titulo">📈 Sazonalidade e previsão</h2>
+  <p class="subtitulo" style="margin-top:-0.3rem">Compromissos lançados por mês, desde o início, e uma previsão simples pros próximos meses com base na mesma época em anos anteriores (ou na média recente, quando ainda não há histórico suficiente).</p>
+
+  <div class="grafico-container">
+    <h3>Compromissos por mês</h3>
+    <div class="grafico-canvas-wrap"><canvas id="grafico-sazonalidade"></canvas></div>
+    <p class="rotulo-dica" style="display:block; margin-top:0.8rem;">As últimas barras, mais claras, são previsão — não compromissos já lançados.</p>
+  </div>
+
+  <div class="grafico-container">
+    <h3>Temporada mais movimentada</h3>
+    <div id="insight-sazonalidade"><p class="subtitulo" style="margin:0">Carregando...</p></div>
+  </div>
+
+  <hr class="secao-divisoria">
+
   <div class="barra-acoes">
     <h1 style="font-size:1.7rem">Serviços e valores</h1>
     <button class="botao-principal botao-pequeno" id="botao-novo-servico">+ Novo serviço</button>
@@ -1289,6 +1339,229 @@ function renderizarTabelaPagamentos() {
 }
 
 // ============================================================
+// A RECEBER — tudo que ainda não foi marcado como pago (sinal negócio,
+// sinal profissional ou saldo), olhando compromisso principal +
+// participantes de grupo, independente da data.
+// ============================================================
+let pendenciasCache = [];
+let visaoPendenciasAtual = 'compromisso';
+
+function montarPendenciasDoEvento(ev, clienteId, tituloEvento, dataEvento, nomesClientes) {
+  const itens = [];
+  const hojeChave = chaveDataFinanceiro(new Date());
+  const atrasado = dataEvento && dataEvento.slice(0, 10) < hojeChave;
+  const nomeCliente = nomesClientes[clienteId] || 'Sem cliente definida';
+  const tipos = [
+    { campo_valor: 'valor_sinal', campo_pago: 'sinal_pago', rotulo: 'Sinal (negócio)' },
+    { campo_valor: 'valor_sinal_profissional', campo_pago: 'sinal_profissional_pago', rotulo: 'Sinal (profissional)' },
+    { campo_valor: 'valor_saldo', campo_pago: 'saldo_pago', rotulo: 'Saldo' },
+  ];
+  tipos.forEach(t => {
+    const valor = Number(ev[t.campo_valor]) || 0;
+    if (valor > 0 && !ev[t.campo_pago]) {
+      itens.push({ evento_id: ev.evento_id, cliente_id: clienteId, cliente_nome: nomeCliente, titulo: tituloEvento, data: dataEvento, tipo: t.rotulo, valor, atrasado });
+    }
+  });
+  return itens;
+}
+
+async function carregarPendencias() {
+  const { data: eventos, error } = await supabaseClient
+    .from('eventos_calendario')
+    .select('id, titulo, data_inicio, cliente_id, valor_sinal, sinal_pago, valor_sinal_profissional, sinal_profissional_pago, valor_saldo, saldo_pago')
+    .order('data_inicio', { ascending: true });
+  if (error) { toast('Erro ao carregar pendências', 'erro'); return; }
+
+  const idsEventos = (eventos || []).map(e => e.id);
+  const { data: participantes } = idsEventos.length
+    ? await supabaseClient.from('evento_participantes')
+        .select('evento_id, cliente_id, valor_sinal, sinal_pago, valor_sinal_profissional, sinal_profissional_pago, valor_saldo, saldo_pago')
+        .in('evento_id', idsEventos)
+    : { data: [] };
+
+  const { data: clientesData } = await supabaseClient.from('clientes').select('id, nome_noiva');
+  const nomesClientes = {};
+  (clientesData || []).forEach(c => { nomesClientes[c.id] = c.nome_noiva; });
+
+  let pendencias = [];
+  (eventos || []).forEach(ev => {
+    pendencias = pendencias.concat(montarPendenciasDoEvento(
+      { ...ev, evento_id: ev.id }, ev.cliente_id, ev.titulo, ev.data_inicio, nomesClientes
+    ));
+  });
+  (participantes || []).forEach(p => {
+    const evPai = (eventos || []).find(e => e.id === p.evento_id);
+    if (!evPai) return;
+    pendencias = pendencias.concat(montarPendenciasDoEvento(
+      { ...p, evento_id: p.evento_id }, p.cliente_id, evPai.titulo, evPai.data_inicio, nomesClientes
+    ));
+  });
+
+  pendenciasCache = pendencias;
+  renderizarPendencias();
+}
+
+function renderizarPendencias() {
+  const total = pendenciasCache.reduce((soma, p) => soma + p.valor, 0);
+  document.getElementById('pendencias-total').textContent = `R$ ${total.toFixed(2)}`;
+  document.getElementById('pendencias-qtd').textContent = pendenciasCache.length;
+
+  const vistaCompromissoEl = document.getElementById('pendencias-vista-compromisso');
+  const vistaClienteEl = document.getElementById('pendencias-vista-cliente');
+  vistaCompromissoEl.classList.toggle('oculto', visaoPendenciasAtual !== 'compromisso');
+  vistaClienteEl.classList.toggle('oculto', visaoPendenciasAtual !== 'cliente');
+
+  const corpoEl = document.getElementById('corpo-pendencias-compromisso');
+  if (!pendenciasCache.length) {
+    corpoEl.innerHTML = '<tr><td colspan="5" style="padding:1.5rem; text-align:center; color:var(--ink2)">Nada pendente — tudo marcado como recebido 🎉</td></tr>';
+  } else {
+    corpoEl.innerHTML = pendenciasCache.map(p => `
+      <tr>
+        <td>${p.data ? new Date(p.data).toLocaleDateString('pt-BR') : '—'}${p.atrasado ? ' <span class="rotulo-dica" style="color:var(--red)">atrasado</span>' : ''}</td>
+        <td>${escaparHtmlServico(p.cliente_nome)}</td>
+        <td>${escaparHtmlServico(p.titulo)}</td>
+        <td>${p.tipo}</td>
+        <td style="text-align:right; font-family:'DM Mono',monospace">R$ ${p.valor.toFixed(2)}</td>
+      </tr>`).join('');
+  }
+
+  if (!pendenciasCache.length) {
+    vistaClienteEl.innerHTML = '<p class="subtitulo" style="margin:0">Nada pendente — tudo marcado como recebido 🎉</p>';
+    return;
+  }
+  const porCliente = {};
+  pendenciasCache.forEach(p => {
+    if (!porCliente[p.cliente_id]) porCliente[p.cliente_id] = { nome: p.cliente_nome, total: 0, itens: [] };
+    porCliente[p.cliente_id].total += p.valor;
+    porCliente[p.cliente_id].itens.push(p);
+  });
+  const clientesOrdenados = Object.values(porCliente).sort((a, b) => b.total - a.total);
+  vistaClienteEl.innerHTML = clientesOrdenados.map(c => `
+    <div class="repasse-linha" style="flex-direction:column; align-items:stretch;">
+      <div class="repasse-linha-acao" style="justify-content:space-between; margin-bottom:0.5rem;">
+        <span class="repasse-linha-titulo">${escaparHtmlServico(c.nome)}</span>
+        <span class="repasse-linha-valor">R$ ${c.total.toFixed(2)}</span>
+      </div>
+      ${c.itens.map(i => `
+        <div class="repasse-linha-detalhe">${i.data ? new Date(i.data).toLocaleDateString('pt-BR') : '—'} · ${escaparHtmlServico(i.titulo)} · ${i.tipo} · R$ ${i.valor.toFixed(2)}${i.atrasado ? ' <span style="color:var(--red)">(atrasado)</span>' : ''}</div>
+      `).join('')}
+    </div>
+  `).join('');
+}
+
+document.getElementById('botao-pendencias-compromisso').addEventListener('click', () => {
+  visaoPendenciasAtual = 'compromisso';
+  document.getElementById('botao-pendencias-compromisso').classList.add('ativo');
+  document.getElementById('botao-pendencias-cliente').classList.remove('ativo');
+  renderizarPendencias();
+});
+document.getElementById('botao-pendencias-cliente').addEventListener('click', () => {
+  visaoPendenciasAtual = 'cliente';
+  document.getElementById('botao-pendencias-cliente').classList.add('ativo');
+  document.getElementById('botao-pendencias-compromisso').classList.remove('ativo');
+  renderizarPendencias();
+});
+
+// ============================================================
+// SAZONALIDADE E PREVISÃO — compromissos por mês, desde o início, com
+// previsão simples pros próximos 3 meses: usa a média da mesma época em
+// anos anteriores quando existe histórico, senão a média dos últimos 3
+// meses reais.
+// ============================================================
+let graficoSazonalidade = null;
+
+async function carregarSazonalidade() {
+  const { data: eventos, error } = await supabaseClient
+    .from('eventos_calendario')
+    .select('data_inicio, valor_total')
+    .order('data_inicio', { ascending: true });
+  if (error || !eventos || !eventos.length) {
+    document.getElementById('insight-sazonalidade').innerHTML = '<p class="subtitulo" style="margin:0">Ainda não há compromissos suficientes pra gerar uma previsão.</p>';
+    return;
+  }
+
+  const porMes = {};
+  eventos.forEach(ev => {
+    const chave = ev.data_inicio.slice(0, 7);
+    if (!porMes[chave]) porMes[chave] = { count: 0, receita: 0 };
+    porMes[chave].count += 1;
+    porMes[chave].receita += Number(ev.valor_total) || 0;
+  });
+
+  const primeiraChave = eventos[0].data_inicio.slice(0, 7);
+  const [anoInicial, mesInicial] = primeiraChave.split('-').map(Number);
+  const hoje = new Date();
+  const mesesHistoricos = [];
+  let cursor = new Date(anoInicial, mesInicial - 1, 1);
+  const limiteHistorico = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+  while (cursor <= limiteHistorico) {
+    const chave = cursor.getFullYear() + '-' + String(cursor.getMonth() + 1).padStart(2, '0');
+    mesesHistoricos.push({ chave, ano: cursor.getFullYear(), mes: cursor.getMonth(), count: (porMes[chave] || { count: 0 }).count, receita: (porMes[chave] || { receita: 0 }).receita });
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+  }
+
+  // média histórica por mês do calendário (pra achar a temporada mais forte)
+  const nomesMes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const porMesDoCalendario = Array.from({ length: 12 }, () => ({ soma: 0, qtdAnos: 0 }));
+  mesesHistoricos.forEach(m => {
+    porMesDoCalendario[m.mes].soma += m.count;
+    porMesDoCalendario[m.mes].qtdAnos += 1;
+  });
+  const mediasPorMes = porMesDoCalendario.map((m, i) => ({ mes: i, media: m.qtdAnos ? m.soma / m.qtdAnos : 0 }));
+  const ordenadosPorMedia = [...mediasPorMes].filter(m => m.media > 0).sort((a, b) => b.media - a.media);
+
+  // previsão dos próximos 3 meses
+  const previstos = [];
+  for (let i = 1; i <= 3; i++) {
+    const alvo = new Date(hoje.getFullYear(), hoje.getMonth() + i, 1);
+    const historicoMesmoCalendario = mesesHistoricos.filter(m => m.mes === alvo.getMonth());
+    let countPrevisto, origem;
+    if (historicoMesmoCalendario.length) {
+      countPrevisto = historicoMesmoCalendario.reduce((s, m) => s + m.count, 0) / historicoMesmoCalendario.length;
+      origem = 'mesma época em anos anteriores';
+    } else {
+      const ultimos3 = mesesHistoricos.slice(-3);
+      countPrevisto = ultimos3.length ? ultimos3.reduce((s, m) => s + m.count, 0) / ultimos3.length : 0;
+      origem = 'média dos últimos meses';
+    }
+    previstos.push({ chave: alvo.getFullYear() + '-' + String(alvo.getMonth() + 1).padStart(2, '0'), mes: alvo.getMonth(), count: countPrevisto, origem });
+  }
+
+  // gráfico: últimos 12 meses reais + 3 meses previstos
+  const ultimosReais = mesesHistoricos.slice(-12);
+  const rotulos = ultimosReais.map(m => nomesMes[m.mes].slice(0, 3) + '/' + String(m.ano).slice(2))
+    .concat(previstos.map(p => nomesMes[p.mes].slice(0, 3) + '/' + p.chave.split('-')[0].slice(2) + ' (prev.)'));
+  const dados = ultimosReais.map(m => m.count).concat(previstos.map(p => Math.round(p.count * 10) / 10));
+  const cores = ultimosReais.map(() => '#4F9A89').concat(previstos.map(() => '#BFE0D6'));
+
+  const ctx = document.getElementById('grafico-sazonalidade').getContext('2d');
+  if (graficoSazonalidade) graficoSazonalidade.destroy();
+  graficoSazonalidade = new Chart(ctx, {
+    type: 'bar',
+    data: { labels: rotulos, datasets: [{ label: 'Compromissos', data: dados, backgroundColor: cores, borderRadius: 4 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#E6D9C2' } } },
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  const insightEl = document.getElementById('insight-sazonalidade');
+  let html = '';
+  if (ordenadosPorMedia.length) {
+    const top = ordenadosPorMedia[0];
+    html += `<p class="subtitulo" style="margin-top:0">📊 Historicamente, <strong>${nomesMes[top.mes]}</strong> costuma ser o mês mais movimentado, com uma média de ${top.media.toFixed(1)} compromissos.</p>`;
+  }
+  html += '<div class="breakdown-profissionais">' + previstos.map(p => `
+    <div class="linha-breakdown">
+      <span class="nome-prof">${nomesMes[p.mes]}</span>
+      <span class="valor-prof">${p.count.toFixed(1)} compromissos (previsão)</span>
+      <span class="qtd-prof">com base na ${p.origem}</span>
+    </div>`).join('') + '</div>';
+  insightEl.innerHTML = html;
+}
+
+// ============================================================
 // DESPESAS — custos da empresa, separados do MEI (que é valor fixo e
 // não desconta despesa nenhuma). Entram no cálculo do lucro líquido
 // acima.
@@ -1673,6 +1946,8 @@ document.getElementById('botao-exportar-mei').addEventListener('click', exportar
     await carregarResumoFinanceiro();
     await carregarTodasDespesas();
     await carregarRepasses();
+    await carregarPendencias();
+    await carregarSazonalidade();
   }
 })();
 

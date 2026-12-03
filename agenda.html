@@ -537,6 +537,7 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
 .comparacao-endereco { font-size: 0.78rem; font-weight: 600; margin: 0.4rem 0 0; }
 .comparacao-endereco.bate { color: var(--teal-deep); }
 .comparacao-endereco.diferente { color: #96702F; }
+.comparacao-endereco.combinado { color: var(--ink2); }
 
 .bloqueio-linha {
   display: flex; align-items: flex-start; gap: 0.7rem;
@@ -1378,7 +1379,7 @@ function atualizarOpcoesSelectClientes() {
 }
 
 async function carregarClientesEPerfis() {
-  const { data: clientes } = await supabaseClient.from('clientes').select('id, nome_noiva, tipo_cliente, endereco, whatsapp').order('nome_noiva');
+  const { data: clientes } = await supabaseClient.from('clientes').select('id, nome_noiva, tipo_cliente, endereco, atendimento_mesmo_endereco, endereco_atendimento, whatsapp').order('nome_noiva');
   clientesCacheAgenda = clientes || [];
   atualizarOpcoesSelectClientes();
 
@@ -1447,8 +1448,9 @@ document.getElementById('evento-cliente').addEventListener('change', (e) => {
   }
   const cliente = clientesCacheAgenda.find(c => c.id === e.target.value);
   const campoLocal = document.getElementById('evento-local');
-  if (cliente && cliente.endereco && !campoLocal.value.trim()) {
-    campoLocal.value = cliente.endereco;
+  if (cliente && !campoLocal.value.trim()) {
+    const enderecoPreferido = (cliente.atendimento_mesmo_endereco === false && cliente.endereco_atendimento) ? cliente.endereco_atendimento : cliente.endereco;
+    if (enderecoPreferido) campoLocal.value = enderecoPreferido;
   }
   atualizarComparacaoEndereco();
 });
@@ -1477,6 +1479,9 @@ function atualizarComparacaoEndereco() {
   if (normalizaEndereco(local) === normalizaEndereco(enderecoCasa)) {
     notaEl.className = 'comparacao-endereco bate';
     notaEl.textContent = '✓ Mesmo endereço de casa da cliente';
+  } else if (cliente && cliente.atendimento_mesmo_endereco === false) {
+    notaEl.className = 'comparacao-endereco combinado';
+    notaEl.textContent = '📍 Atendimento combinado em endereço diferente da casa da cliente';
   } else {
     notaEl.className = 'comparacao-endereco diferente';
     notaEl.textContent = `⚠ Diferente do endereço de casa da cliente (${enderecoCasa})`;
@@ -1950,7 +1955,8 @@ function renderizarPainelDia() {
     const cliente = clientesCacheAgenda.find(c => c.id === ev.cliente_id);
     const hora = new Date(ev.data_inicio).toTimeString().slice(0, 5);
     const foraDeCasa = ev.local && cliente && cliente.endereco
-      && normalizaEndereco(ev.local) !== normalizaEndereco(cliente.endereco);
+      && normalizaEndereco(ev.local) !== normalizaEndereco(cliente.endereco)
+      && cliente.atendimento_mesmo_endereco !== false;
     const linha = document.createElement('div');
     linha.className = 'evento-linha evento-linha-prof-' + corPrincipalEvento(ev);
     linha.innerHTML = `

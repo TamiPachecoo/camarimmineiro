@@ -537,6 +537,15 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
       <label for="endereco">Endereço</label>
       <input type="text" id="endereco" placeholder="Endereço">
 
+      <label style="display:flex; align-items:center; gap:0.5rem; margin-top:0.9rem; text-transform:none; font-size:0.85rem; color:var(--ink);">
+        <input type="checkbox" id="atendimento-mesmo-endereco" checked style="width:16px;height:16px;accent-color:var(--teal-deep);">
+        O atendimento é feito neste endereço
+      </label>
+      <div id="campo-endereco-atendimento" class="oculto">
+        <label for="endereco_atendimento">Endereço onde o atendimento é feito</label>
+        <input type="text" id="endereco_atendimento" placeholder="Ex: Salão, local do evento...">
+      </div>
+
       <!-- ===== CAMPOS: NOIVA ===== -->
       <div id="campos-noiva">
         <label for="nome_parceiro">Nome do(a) parceiro(a)</label>
@@ -983,6 +992,7 @@ const formCliente = document.getElementById('form-cliente');
 
 document.getElementById('botao-nova-cliente').addEventListener('click', () => {
   formCliente.reset();
+  document.getElementById('campo-endereco-atendimento').classList.add('oculto');
   document.getElementById('cliente-id').value = '';
   document.getElementById('modal-titulo').textContent = 'Nova cliente';
   document.getElementById('botao-excluir-cliente').classList.add('oculto');
@@ -1009,6 +1019,9 @@ function abrirModalEdicao(cliente) {
   document.getElementById('status').value = cliente.status || 'contato';
   document.getElementById('observacoes').value = cliente.observacoes || '';
   document.getElementById('endereco').value = cliente.endereco || '';
+  document.getElementById('atendimento-mesmo-endereco').checked = cliente.atendimento_mesmo_endereco !== false;
+  document.getElementById('endereco_atendimento').value = cliente.endereco_atendimento || '';
+  document.getElementById('campo-endereco-atendimento').classList.toggle('oculto', cliente.atendimento_mesmo_endereco !== false);
   document.getElementById('redes_sociais').value = cliente.redes_sociais || '';
   document.getElementById('contato_nome').value = cliente.contato_nome || '';
   document.getElementById('cnpj').value = cliente.cnpj || '';
@@ -1031,6 +1044,10 @@ function abrirModalEdicao(cliente) {
   modal.classList.remove('oculto');
 }
 
+document.getElementById('atendimento-mesmo-endereco').addEventListener('change', (e) => {
+  document.getElementById('campo-endereco-atendimento').classList.toggle('oculto', e.target.checked);
+});
+
 document.getElementById('botao-fechar-modal').addEventListener('click', () => modal.classList.add('oculto'));
 modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('oculto'); });
 
@@ -1046,6 +1063,8 @@ formCliente.addEventListener('submit', async (e) => {
     whatsapp: document.getElementById('whatsapp').value.trim() || null,
     email: document.getElementById('email').value.trim() || null,
     endereco: document.getElementById('endereco').value.trim() || null,
+    atendimento_mesmo_endereco: document.getElementById('atendimento-mesmo-endereco').checked,
+    endereco_atendimento: document.getElementById('atendimento-mesmo-endereco').checked ? null : (document.getElementById('endereco_atendimento').value.trim() || null),
     status: document.getElementById('status').value,
     observacoes: document.getElementById('observacoes').value.trim() || null,
     responsavel_nome: obterNomeResponsavelFinal(),
