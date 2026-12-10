@@ -5,7 +5,7 @@
 // aqui — o app sempre busca dados atualizados online.
 // ============================================================
 
-const CACHE_NOME = 'camarim-mineiro-v30';
+const CACHE_NOME = 'camarim-mineiro-v31';
 const ARQUIVOS_SHELL = [
   'index.html',
   'clientes.html',

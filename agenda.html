@@ -1512,7 +1512,16 @@ document.getElementById('evento-cliente-busca').addEventListener('keydown', (e) 
 });
 
 async function carregarClientesEPerfis() {
-  const { data: clientes } = await supabaseClient.from('clientes').select('id, nome_noiva, tipo_cliente, endereco, atendimento_mesmo_endereco, endereco_atendimento, whatsapp').order('nome_noiva');
+  let { data: clientes, error: erroClientes } = await supabaseClient
+    .from('clientes').select('id, nome_noiva, tipo_cliente, endereco, atendimento_mesmo_endereco, endereco_atendimento, whatsapp').order('nome_noiva');
+  if (erroClientes) {
+    // Banco ainda sem a migração 0015 (colunas de endereço de
+    // atendimento) — não deixa isso derrubar a lista toda de clientes,
+    // só avisa e carrega sem esses dois campos extras.
+    toast('Aviso: rode a migração 0015 no Supabase (endereço de atendimento ainda não disponível)', 'erro');
+    const resultado = await supabaseClient.from('clientes').select('id, nome_noiva, tipo_cliente, endereco, whatsapp').order('nome_noiva');
+    clientes = resultado.data;
+  }
   clientesCacheAgenda = clientes || [];
   atualizarOpcoesSelectClientes();
 
