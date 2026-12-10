@@ -539,6 +539,19 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
 .comparacao-endereco.diferente { color: #96702F; }
 .comparacao-endereco.combinado { color: var(--ink2); }
 
+.combo-cliente-wrap { position: relative; flex: 1; }
+.lista-combo-cliente {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 50;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card); max-height: 220px; overflow-y: auto; padding: 4px;
+}
+.item-combo-cliente {
+  padding: 0.55rem 0.7rem; font-size: 0.88rem; border-radius: 8px; cursor: pointer; color: var(--ink);
+}
+.item-combo-cliente:hover { background: var(--teal-dim); }
+.item-combo-cliente-novo { color: var(--teal-deep); font-weight: 600; border-top: 1px solid var(--border); margin-top: 4px; padding-top: 0.65rem; }
+.item-combo-cliente-vazio { padding: 0.55rem 0.7rem; font-size: 0.82rem; color: var(--ink2); }
+
 .bloqueio-linha {
   display: flex; align-items: flex-start; gap: 0.7rem;
   background: var(--surface2); border: 1px dashed var(--ink3);
@@ -822,9 +835,13 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
           </select>
         </div>
         <div class="campo-form">
-          <label for="evento-cliente">Cliente</label>
+          <label for="evento-cliente-busca">Cliente</label>
           <div style="display:flex; gap:0.4rem; align-items:center">
-            <select id="evento-cliente" style="flex:1"><option value="">Nenhum</option></select>
+            <div class="combo-cliente-wrap">
+              <input type="text" id="evento-cliente-busca" placeholder="Buscar cliente pelo nome..." autocomplete="off">
+              <input type="hidden" id="evento-cliente">
+              <div class="lista-combo-cliente oculto" id="evento-cliente-lista"></div>
+            </div>
             <button type="button" class="botao-whatsapp-inline oculto" id="botao-whatsapp-cliente-inline" title="Mandar WhatsApp pra cliente">💬</button>
           </div>
         </div>
@@ -1365,18 +1382,81 @@ function chaveData(d) {
 let catalogoServicosAgenda = [];
 let quantidadesServicoEvento = {};
 
-// Reconstrói as opções do <select> de cliente a partir de clientesCacheAgenda.
-// Precisa ser chamada de novo sempre que uma cliente nova é criada no meio
-// de uma sessão (pelo quick-add), senão o <select> fica com as opções
-// antigas e perde a seleção ao reabrir o compromisso.
-function atualizarOpcoesSelectClientes() {
-  const selectCliente = document.getElementById('evento-cliente');
-  const valorAtual = selectCliente.value;
-  selectCliente.innerHTML = '<option value="">Nenhum (evento interno)</option>' +
-    '<option value="__novo__">+ Nova cliente...</option>' +
-    clientesCacheAgenda.map(c => `<option value="${c.id}">${escaparHtmlAgenda(c.nome_noiva)}</option>`).join('');
-  selectCliente.value = valorAtual;
+// Campo "Cliente" é um combobox com busca por nome, não mais um <select>
+// nativo: #evento-cliente é um <input type="hidden"> que guarda o id (lido
+// pelo resto do código do jeito de sempre) e #evento-cliente-busca é o
+// campo de texto visível, com uma lista filtrada que aparece ao digitar.
+function nomeClienteParaExibir(clienteId) {
+  if (clienteId === '__novo__') return '+ Nova cliente...';
+  const cliente = clientesCacheAgenda.find(c => c.id === clienteId);
+  return cliente ? cliente.nome_noiva : '';
 }
+
+function selecionarClienteEvento(clienteId, opcoes = {}) {
+  const hidden = document.getElementById('evento-cliente');
+  const busca = document.getElementById('evento-cliente-busca');
+  hidden.value = clienteId || '';
+  busca.value = clienteId ? nomeClienteParaExibir(clienteId) : '';
+  fecharListaComboCliente();
+  if (opcoes.disparaChange !== false) hidden.dispatchEvent(new Event('change'));
+}
+
+function fecharListaComboCliente() {
+  document.getElementById('evento-cliente-lista').classList.add('oculto');
+}
+
+// Precisa ser chamada de novo sempre que uma cliente nova é criada no meio
+// de uma sessão (pelo quick-add), senão o texto exibido no campo de busca
+// fica desatualizado se o cache de clientes mudou por baixo.
+function atualizarOpcoesSelectClientes() {
+  const hidden = document.getElementById('evento-cliente');
+  const busca = document.getElementById('evento-cliente-busca');
+  if (hidden.value && hidden.value !== '__novo__') busca.value = nomeClienteParaExibir(hidden.value);
+}
+
+function renderizarListaComboCliente(filtro) {
+  const listaEl = document.getElementById('evento-cliente-lista');
+  const termo = normalizaEndereco(filtro || '');
+  const candidatos = termo
+    ? clientesCacheAgenda.filter(c => normalizaEndereco(c.nome_noiva).includes(termo))
+    : clientesCacheAgenda;
+
+  let html = '<div class="item-combo-cliente" data-id="">— Nenhuma (evento interno) —</div>';
+  if (candidatos.length) {
+    html += candidatos.slice(0, 80).map(c => `<div class="item-combo-cliente" data-id="${c.id}">${escaparHtmlAgenda(c.nome_noiva)}</div>`).join('');
+  } else if (termo) {
+    html += `<div class="item-combo-cliente-vazio">Nenhuma cliente encontrada pra "${escaparHtmlAgenda(filtro)}"</div>`;
+  }
+  html += '<div class="item-combo-cliente item-combo-cliente-novo" data-id="__novo__">+ Nova cliente...</div>';
+  listaEl.innerHTML = html;
+
+  listaEl.querySelectorAll('.item-combo-cliente').forEach(item => {
+    item.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      selecionarClienteEvento(item.dataset.id);
+    });
+  });
+  listaEl.classList.remove('oculto');
+}
+
+document.getElementById('evento-cliente-busca').addEventListener('input', (e) => {
+  renderizarListaComboCliente(e.target.value);
+});
+document.getElementById('evento-cliente-busca').addEventListener('focus', (e) => {
+  renderizarListaComboCliente(e.target.value);
+});
+document.getElementById('evento-cliente-busca').addEventListener('blur', () => {
+  setTimeout(() => {
+    fecharListaComboCliente();
+    const hidden = document.getElementById('evento-cliente');
+    const busca = document.getElementById('evento-cliente-busca');
+    const nomeAtual = hidden.value ? nomeClienteParaExibir(hidden.value) : '';
+    if (busca.value !== nomeAtual) busca.value = nomeAtual;
+  }, 150);
+});
+document.getElementById('evento-cliente-busca').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { fecharListaComboCliente(); e.target.blur(); }
+});
 
 async function carregarClientesEPerfis() {
   const { data: clientes } = await supabaseClient.from('clientes').select('id, nome_noiva, tipo_cliente, endereco, atendimento_mesmo_endereco, endereco_atendimento, whatsapp').order('nome_noiva');
@@ -2524,6 +2604,7 @@ async function abrirModalEvento(modo, evento, diaClicado) {
   saldoDiretoProfissionalEditadoManualmente = false;
   document.getElementById('evento-saldo-direto-profissional').checked = true;
   document.getElementById('comparacao-endereco-cliente').classList.add('oculto');
+  selecionarClienteEvento('', { disparaChange: false });
   valoresDivisaoProfissionais = {};
   eventoEmEdicao = evento;
 
@@ -2549,7 +2630,7 @@ async function abrirModalEvento(modo, evento, diaClicado) {
     document.getElementById('evento-id').value = evento.id;
     document.getElementById('evento-titulo').value = evento.titulo;
     document.getElementById('evento-tipo').value = evento.tipo_evento || 'outro';
-    document.getElementById('evento-cliente').value = evento.cliente_id || '';
+    selecionarClienteEvento(evento.cliente_id || '', { disparaChange: false });
     const inicio = new Date(evento.data_inicio);
     document.getElementById('evento-data').value = chaveData(inicio);
     document.getElementById('evento-hora-inicio').value = inicio.toTimeString().slice(0,5);
