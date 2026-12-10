@@ -991,6 +991,8 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
           <label for="evento-saldo-direto-profissional">Saldo recebido direto pela profissional <span class="rotulo-dica">(sem passar pela conta da empresa)</span></label>
         </div>
         <p class="aviso-grupo oculto" id="aviso-saldo-via-empresa">💼 Desmarcado: em atendimentos de grupo, diária ou noiva, o saldo normalmente entra pela conta da empresa e é repassado depois — ajuste aqui se for diferente.</p>
+
+        <button type="button" class="botao-texto oculto" id="botao-cobranca-evento" style="margin-top:1rem">📣 Enviar cobrança pra cliente</button>
       </div>
 
       <div class="secao-grupo">
@@ -1262,6 +1264,57 @@ function mensagemConfirmacaoEvento(evento, cliente) {
   return linhas.join('\n');
 }
 
+// ---- COBRANÇA — nem toda cliente paga assim que o atendimento acaba;
+// este botão manda uma mensagem de cobrança só com o que ainda falta
+// pagar deste compromisso específico (sinal negócio, sinal profissional
+// e/ou saldo, o que estiver marcado como não pago e tiver valor > 0).
+function mensagemCobrancaEvento(evento, cliente, pendencias) {
+  const nome = cliente ? cliente.nome_noiva : '';
+  const dataFmt = new Date(`${evento.data}T00:00:00`).toLocaleDateString('pt-BR');
+  const linhas = [];
+  linhas.push(`Oi, ${nome}! Passando aqui do Camarim Mineiro 💛`);
+  linhas.push(`Sobre o atendimento do dia ${dataFmt}${evento.horaInicio ? ` às ${evento.horaInicio}` : ''}, ainda está em aberto:`);
+  pendencias.forEach(p => linhas.push(`💰 ${p.rotulo}: R$ ${p.valor.toFixed(2)}`));
+  const chavePix = obterChavePix();
+  if (chavePix) linhas.push(`Pode ser via Pix (chave: ${chavePix}) — qualquer dúvida é só chamar! 🙂`);
+  else linhas.push(`Qualquer dúvida é só chamar! 🙂`);
+  return linhas.join('\n');
+}
+
+function calcularPendenciasEventoAtual() {
+  const sinal = parseFloat(document.getElementById('evento-valor-sinal').value) || 0;
+  const sinalPago = document.getElementById('evento-sinal-pago').checked;
+  const sinalProf = parseFloat(document.getElementById('evento-valor-sinal-profissional').value) || 0;
+  const sinalProfPago = document.getElementById('evento-sinal-profissional-pago').checked;
+  const saldo = parseFloat(document.getElementById('evento-valor-saldo').value) || 0;
+  const saldoPago = document.getElementById('evento-saldo-pago').checked;
+  const pendencias = [];
+  if (sinal > 0 && !sinalPago) pendencias.push({ rotulo: 'Sinal', valor: sinal });
+  if (sinalProf > 0 && !sinalProfPago) pendencias.push({ rotulo: 'Sinal (profissional)', valor: sinalProf });
+  if (saldo > 0 && !saldoPago) pendencias.push({ rotulo: 'Saldo', valor: saldo });
+  return pendencias;
+}
+
+// Só faz sentido cobrar um compromisso já salvo (tem id) com cliente e
+// WhatsApp cadastrados e que realmente tenha algo pendente.
+function atualizarBotaoCobranca() {
+  const botao = document.getElementById('botao-cobranca-evento');
+  const eventoId = document.getElementById('evento-id').value;
+  const clienteId = document.getElementById('evento-cliente').value;
+  const cliente = clientesCacheAgenda.find(c => c.id === clienteId);
+  const pendencias = calcularPendenciasEventoAtual();
+  const podeCobrar = !!eventoId && !!cliente && !!cliente.whatsapp && pendencias.length > 0;
+  botao.classList.toggle('oculto', !podeCobrar);
+  if (!podeCobrar) return;
+  botao.onclick = () => {
+    const evento = {
+      data: document.getElementById('evento-data').value,
+      horaInicio: document.getElementById('evento-hora-inicio').value,
+    };
+    abrirWhatsapp(cliente.whatsapp, mensagemCobrancaEvento(evento, cliente, pendencias));
+  };
+}
+
 // Mostra/esconde o botão de WhatsApp ao lado do campo Cliente, de acordo
 // com a cliente selecionada no momento (reage à troca no <select> também,
 // não só quando o evento é carregado pra edição).
@@ -1521,6 +1574,7 @@ document.getElementById('evento-cliente').addEventListener('change', (e) => {
   const blocoNovaCliente = document.getElementById('bloco-nova-cliente-rapida');
   blocoNovaCliente.classList.toggle('oculto', e.target.value !== '__novo__');
   atualizarBotaoWhatsappCliente();
+  atualizarBotaoCobranca();
   if (e.target.value === '__novo__') {
     document.getElementById('nova-cliente-nome').focus();
     atualizarComparacaoEndereco();
@@ -2284,6 +2338,7 @@ function calcularSinal() {
   atualizarStatusDivisaoProfissionais();
   atualizarAvisoGrupo();
   sugerirSaldoDiretoProfissional();
+  atualizarBotaoCobranca();
   return parseFloat(document.getElementById('evento-valor-sinal').value) || 0;
 }
 document.getElementById('evento-desconto').addEventListener('input', calcularSinal);
@@ -2292,17 +2347,20 @@ document.getElementById('evento-valor-sinal').addEventListener('input', () => {
   recalcularSaldoAutomatico();
   atualizarResumoFinanceiro();
   atualizarStatusDivisaoProfissionais();
+  atualizarBotaoCobranca();
 });
 document.getElementById('evento-valor-sinal-profissional').addEventListener('input', () => {
   sinalProfissionalEditadoManualmente = true;
   recalcularSaldoAutomatico();
   atualizarResumoFinanceiro();
   atualizarStatusDivisaoProfissionais();
+  atualizarBotaoCobranca();
 });
 document.getElementById('evento-valor-saldo').addEventListener('input', () => {
   saldoEditadoManualmente = true;
   atualizarResumoFinanceiro();
   atualizarStatusDivisaoProfissionais();
+  atualizarBotaoCobranca();
 });
 
 // ---- RESUMO FINANCEIRO (confirmação visível de que a soma bate) ----
@@ -2447,12 +2505,15 @@ async function salvarDivisaoProfissionais(eventoId, nomes) {
 
 document.getElementById('evento-sinal-pago').addEventListener('change', (e) => {
   document.getElementById('campo-sinal-metodo').classList.toggle('oculto', !e.target.checked);
+  atualizarBotaoCobranca();
 });
 document.getElementById('evento-sinal-profissional-pago').addEventListener('change', (e) => {
   document.getElementById('campo-sinal-profissional-metodo').classList.toggle('oculto', !e.target.checked);
+  atualizarBotaoCobranca();
 });
 document.getElementById('evento-saldo-pago').addEventListener('change', (e) => {
   document.getElementById('campo-saldo-metodo').classList.toggle('oculto', !e.target.checked);
+  atualizarBotaoCobranca();
 });
 
 // ---- CLIENTES ADICIONAIS NO MESMO ATENDIMENTO (grupo) ----
@@ -2605,6 +2666,7 @@ async function abrirModalEvento(modo, evento, diaClicado) {
   document.getElementById('evento-saldo-direto-profissional').checked = true;
   document.getElementById('comparacao-endereco-cliente').classList.add('oculto');
   selecionarClienteEvento('', { disparaChange: false });
+  document.getElementById('botao-cobranca-evento').classList.add('oculto');
   valoresDivisaoProfissionais = {};
   eventoEmEdicao = evento;
 
@@ -2705,6 +2767,7 @@ async function abrirModalEvento(modo, evento, diaClicado) {
     renderizarDivisaoProfissionais();
 
     atualizarBotaoWhatsappCliente();
+    atualizarBotaoCobranca();
   }
   modalEvento.classList.remove('oculto');
 }
@@ -2791,10 +2854,10 @@ formEvento.addEventListener('submit', async (e) => {
     responsavel_nome: responsavelNome,
     responsaveis: responsaveisNomes.length ? responsaveisNomes : null,
     observacoes: document.getElementById('evento-observacoes').value.trim() || null,
-    valor_total: valorTotal || null,
-    valor_sinal: valorSinal || null,
-    valor_sinal_profissional: valorSinalProfissional || null,
-    valor_saldo: valorSaldo || null,
+    valor_total: valorTotal,
+    valor_sinal: valorSinal,
+    valor_sinal_profissional: valorSinalProfissional,
+    valor_saldo: valorSaldo,
     desconto: desconto || 0,
     sinal_pago: sinalPago,
     sinal_metodo: sinalPago ? document.getElementById('evento-sinal-metodo').value : null,

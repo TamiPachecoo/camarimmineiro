@@ -526,6 +526,8 @@ textarea { resize: vertical; font-family: 'Montserrat', sans-serif; }
   background: var(--teal-dim); color: var(--teal-deep); font-size: 0.78rem; font-weight: 600; cursor: pointer;
 }
 .botao-marcar-pago:hover { background: var(--teal); color: var(--white); }
+.botao-marcar-pago:disabled { opacity: 0.45; cursor: not-allowed; }
+.botao-marcar-pago:disabled:hover { background: var(--teal-dim); color: var(--teal-deep); }
 .etiqueta-pago { font-size: 0.72rem; font-weight: 600; color: var(--teal-deep); background: var(--teal-dim); padding: 0.25rem 0.6rem; border-radius: 999px; }
 .botao-excluir-linha { background: none; border: none; color: var(--ink3); cursor: pointer; font-size: 1rem; padding: 0.2rem 0.5rem; }
 .botao-excluir-linha:hover { color: var(--red); }
@@ -1345,6 +1347,52 @@ function renderizarTabelaPagamentos() {
 // ============================================================
 let pendenciasCache = [];
 let visaoPendenciasAtual = 'compromisso';
+let clientesMapaCompleto = {};
+
+// ---- WhatsApp — mesma lógica usada na agenda, duplicada aqui porque
+// cada página carrega seu próprio script ----
+function digitosWhatsapp(numero) {
+  let digitos = (numero || '').replace(/\D/g, '');
+  if (!digitos) return '';
+  if (digitos.length <= 11) digitos = '55' + digitos;
+  return digitos;
+}
+
+function abrirWhatsapp(numero, mensagem) {
+  const digitos = digitosWhatsapp(numero);
+  if (!digitos) { toast('Esta cliente não tem WhatsApp cadastrado.', 'erro'); return; }
+  const url = `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`;
+  window.open(url, '_blank');
+}
+
+const CHAVE_PIX_STORAGE = 'camarim_chave_pix';
+function obterChavePix() {
+  let chave = localStorage.getItem(CHAVE_PIX_STORAGE);
+  if (!chave) {
+    chave = window.prompt('Ainda não temos uma chave Pix salva neste dispositivo. Digite a chave Pix do Camarim Mineiro:');
+    if (chave) localStorage.setItem(CHAVE_PIX_STORAGE, chave.trim());
+  }
+  return chave || '';
+}
+
+function mensagemCobrancaPendencias(nomeCliente, itens) {
+  const linhas = [];
+  linhas.push(`Oi, ${nomeCliente}! Passando aqui do Camarim Mineiro 💛`);
+  linhas.push(`Tá em aberto com a gente:`);
+  itens.forEach(i => linhas.push(`💰 ${i.tipo} (${i.titulo}, ${i.data ? new Date(i.data).toLocaleDateString('pt-BR') : '—'}): R$ ${i.valor.toFixed(2)}`));
+  const totalItens = itens.reduce((s, i) => s + i.valor, 0);
+  if (itens.length > 1) linhas.push(`Total: R$ ${totalItens.toFixed(2)}`);
+  const chavePix = obterChavePix();
+  if (chavePix) linhas.push(`Pode ser via Pix (chave: ${chavePix}) — qualquer dúvida é só chamar! 🙂`);
+  else linhas.push(`Qualquer dúvida é só chamar! 🙂`);
+  return linhas.join('\n');
+}
+
+function enviarCobranca(clienteId, itens, nomeCliente) {
+  const cliente = clientesMapaCompleto[clienteId];
+  if (!cliente || !cliente.whatsapp) { toast('Esta cliente não tem WhatsApp cadastrado.', 'erro'); return; }
+  abrirWhatsapp(cliente.whatsapp, mensagemCobrancaPendencias(nomeCliente, itens));
+}
 
 function montarPendenciasDoEvento(ev, clienteId, tituloEvento, dataEvento, nomesClientes) {
   const itens = [];
@@ -1379,9 +1427,10 @@ async function carregarPendencias() {
         .in('evento_id', idsEventos)
     : { data: [] };
 
-  const { data: clientesData } = await supabaseClient.from('clientes').select('id, nome_noiva');
+  const { data: clientesData } = await supabaseClient.from('clientes').select('id, nome_noiva, whatsapp');
   const nomesClientes = {};
-  (clientesData || []).forEach(c => { nomesClientes[c.id] = c.nome_noiva; });
+  clientesMapaCompleto = {};
+  (clientesData || []).forEach(c => { nomesClientes[c.id] = c.nome_noiva; clientesMapaCompleto[c.id] = c; });
 
   let pendencias = [];
   (eventos || []).forEach(ev => {
@@ -1435,8 +1484,11 @@ function renderizarPendencias() {
     porCliente[p.cliente_id].total += p.valor;
     porCliente[p.cliente_id].itens.push(p);
   });
-  const clientesOrdenados = Object.values(porCliente).sort((a, b) => b.total - a.total);
-  vistaClienteEl.innerHTML = clientesOrdenados.map(c => `
+  const clientesOrdenados = Object.entries(porCliente).sort((a, b) => b[1].total - a[1].total);
+  vistaClienteEl.innerHTML = clientesOrdenados.map(([clienteId, c]) => {
+    const clienteInfo = clientesMapaCompleto[clienteId];
+    const temWhatsapp = !!(clienteInfo && clienteInfo.whatsapp);
+    return `
     <div class="repasse-linha" style="flex-direction:column; align-items:stretch;">
       <div class="repasse-linha-acao" style="justify-content:space-between; margin-bottom:0.5rem;">
         <span class="repasse-linha-titulo">${escaparHtmlServico(c.nome)}</span>
@@ -1445,8 +1497,20 @@ function renderizarPendencias() {
       ${c.itens.map(i => `
         <div class="repasse-linha-detalhe">${i.data ? new Date(i.data).toLocaleDateString('pt-BR') : '—'} · ${escaparHtmlServico(i.titulo)} · ${i.tipo} · R$ ${i.valor.toFixed(2)}${i.atrasado ? ' <span style="color:var(--red)">(atrasado)</span>' : ''}</div>
       `).join('')}
+      <div style="margin-top:0.6rem">
+        <button type="button" class="botao-marcar-pago botao-cobrar-pendencia" data-cliente-id="${clienteId}" ${temWhatsapp ? '' : 'disabled title="Cliente sem WhatsApp cadastrado"'}>📣 Cobrar via WhatsApp</button>
+      </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
+
+  vistaClienteEl.querySelectorAll('.botao-cobrar-pendencia').forEach(botao => {
+    botao.addEventListener('click', () => {
+      const clienteId = botao.dataset.clienteId;
+      const info = porCliente[clienteId];
+      enviarCobranca(clienteId, info.itens, info.nome);
+    });
+  });
 }
 
 document.getElementById('botao-pendencias-compromisso').addEventListener('click', () => {
